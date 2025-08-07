@@ -13,6 +13,7 @@
 #include <sys/wait.h>
 #include <errno.h>
 #include <syslog.h>
+#include <signal.h>
 
 #define MODULE_NAME "pam_shell"
 #define MAX_SCRIPT_PATH 1024
@@ -25,6 +26,29 @@ struct pam_shell_config {
     int use_first_pass;
     int try_first_pass;
 };
+
+/* Convert shell exit codes to PAM return codes */
+static int exit_code_to_pam(int exit_code) {
+    switch (exit_code) {
+        case 0: return PAM_SUCCESS;
+        case 1: return PAM_AUTH_ERR;
+        case 2: return PAM_ACCT_EXPIRED;
+        case 3: return PAM_USER_UNKNOWN;
+        case 4: return PAM_PERM_DENIED;
+        case 5: return PAM_IGNORE;
+        case 6: return PAM_AUTHINFO_UNAVAIL;
+        case 7: return PAM_CRED_INSUFFICIENT;
+        case 8: return PAM_CRED_ERR;
+        case 9: return PAM_CRED_EXPIRED;
+        case 10: return PAM_CRED_UNAVAIL;
+        case 11: return PAM_MAXTRIES;
+        case 12: return PAM_NEW_AUTHTOK_REQD;
+        case 13: return PAM_SESSION_ERR;
+        case 14: return PAM_SYSTEM_ERR;
+        case 15: return PAM_SERVICE_ERR;
+        default: return PAM_SYSTEM_ERR;
+    }
+}
 
 /* Parse module arguments */
 static int parse_args(pam_handle_t *pamh, int argc, const char **argv, 
@@ -137,10 +161,6 @@ static int execute_script(pam_handle_t *pamh, const char *script_path,
             pam_get_item(pamh, PAM_AUTHTOK, (const void **)&password);
         }
         
-        if (!password && !config->use_first_pass) {
-            /* We'll handle password prompting through script communication */
-        }
-        
         if (password) {
             fprintf(script_stdin, "PASSWORD=%s\n", password);
         }
@@ -149,7 +169,7 @@ static int execute_script(pam_handle_t *pamh, const char *script_path,
     fprintf(script_stdin, "END_INIT\n");
     fflush(script_stdin);
     
-    /* Communication loop */
+    /* Communication loop - handle prompts and messages from script */
     while (fgets(buffer, sizeof(buffer), script_stdout)) {
         /* Remove newline */
         buffer[strcspn(buffer, "\n")] = 0;
@@ -161,7 +181,6 @@ static int execute_script(pam_handle_t *pamh, const char *script_path,
         if (strncmp(buffer, "PROMPT:", 7) == 0) {
             /* Script wants to prompt user */
             char *prompt = buffer + 7;
-            char *response = NULL;
             struct pam_message msg;
             const struct pam_message *msgp = &msg;
             struct pam_response *resp = NULL;
@@ -179,7 +198,7 @@ static int execute_script(pam_handle_t *pamh, const char *script_path,
             
             /* Prepare message */
             msg.msg_style = PAM_PROMPT_ECHO_OFF; /* Assume password prompt */
-            if (strstr(prompt, "assword") == NULL) {
+            if (strstr(prompt, "assword") == NULL && strstr(prompt, "Password") == NULL) {
                 msg.msg_style = PAM_PROMPT_ECHO_ON; /* Not a password */
             }
             msg.msg = prompt;
@@ -218,22 +237,12 @@ static int execute_script(pam_handle_t *pamh, const char *script_path,
                 }
             }
             
-        } else if (strncmp(buffer, "SUCCESS", 7) == 0) {
-            ret = PAM_SUCCESS;
-            break;
-        } else if (strncmp(buffer, "FAILURE", 7) == 0) {
-            ret = PAM_AUTH_ERR;
-            break;
-        } else if (strncmp(buffer, "IGNORE", 6) == 0) {
-            ret = PAM_IGNORE;
-            break;
         } else if (strncmp(buffer, "ERROR:", 6) == 0) {
             pam_syslog(pamh, LOG_ERR, "Script error: %s", buffer + 6);
-            ret = PAM_SYSTEM_ERR;
-            break;
         } else if (strncmp(buffer, "LOG:", 4) == 0) {
             pam_syslog(pamh, LOG_INFO, "Script log: %s", buffer + 4);
         }
+        /* Note: We no longer process SUCCESS/FAILURE/etc strings - we use exit codes */
     }
     
     /* Close streams and wait for script */
@@ -242,11 +251,28 @@ static int execute_script(pam_handle_t *pamh, const char *script_path,
     
     waitpid(pid, &status, 0);
     
-    if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
-        pam_syslog(pamh, LOG_ERR, "Script exited with status %d", WEXITSTATUS(status));
-        if (ret == PAM_SUCCESS) {
+    /* Convert script exit code to PAM return code */
+    if (WIFEXITED(status)) {
+        int exit_code = WEXITSTATUS(status);
+        ret = exit_code_to_pam(exit_code);
+        
+        if (config->debug) {
+            pam_syslog(pamh, LOG_DEBUG, "Script exited with code %d (PAM code %d)", 
+                       exit_code, ret);
+        }
+        
+        /* Special handling for script not found */
+        if (exit_code == 127) {
+            pam_syslog(pamh, LOG_ERR, "Script not found or not executable: %s", script_path);
             ret = PAM_SYSTEM_ERR;
         }
+    } else if (WIFSIGNALED(status)) {
+        int sig = WTERMSIG(status);
+        pam_syslog(pamh, LOG_ERR, "Script killed by signal %d", sig);
+        ret = PAM_SYSTEM_ERR;
+    } else {
+        pam_syslog(pamh, LOG_ERR, "Script terminated abnormally");
+        ret = PAM_SYSTEM_ERR;
     }
     
     return ret;
