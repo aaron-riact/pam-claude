@@ -48,6 +48,13 @@ case "$PAM_FUNCTION" in
         fi
         ;;
         
+    "cred_establish"|"cred_delete"|"cred_reinit"|"cred_refresh")
+        # Credential management - typically just return success
+        # unless you need to do specific credential setup/teardown
+        echo "LOG:Credential operation $PAM_FUNCTION for user $PAM_USER"
+        echo "SUCCESS"
+        ;;
+        
     "account")
         # Account management - check if account is valid, not expired, etc.
         case "$PAM_USER" in
