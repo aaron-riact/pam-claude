@@ -13,7 +13,7 @@ A PAM module that allows authentication and account management through shell scr
 
 ## Protocol
 
-The module communicates with shell scripts using a simple text-based protocol:
+The module uses a hybrid approach combining standard shell exit codes with optional interactive commands:
 
 ### Initialization (PAM to Script via stdin)
 ```
@@ -24,22 +24,38 @@ PASSWORD=<password>  # Only for auth function if available
 END_INIT
 ```
 
-### Script Commands (Script to PAM via stdout)
+### Interactive Commands (Script to PAM via stdout)
 - `PROMPT:<message>` - Prompt user for input (user input will be sent directly to script's stdin)
 - `MESSAGE:<message>` - Display informational message to user
 - `LOG:<message>` - Log message via syslog
-- `SUCCESS` - Return PAM_SUCCESS
-- `FAILURE` - Return PAM_AUTH_ERR (or appropriate failure code)
-- `IGNORE` - Return PAM_IGNORE
-- `ERROR:<message>` - Log error and return PAM_SYSTEM_ERR
+- `ERROR:<message>` - Log error message
 
-### Interactive Flow
-1. Script outputs `PROMPT:Enter password:`
-2. PAM prompts user and sends response directly to script's stdin
-3. Script reads the response with normal `read` command
-4. Script continues processing and outputs result (`SUCCESS`, `FAILURE`, etc.)
+### Exit Codes (Primary Result Method)
+Scripts use standard exit codes to indicate the final PAM result:
 
-**Important**: After sending `PROMPT:`, the script should immediately do a `read` to get the user's input.
+- `0` = PAM_SUCCESS (authentication/operation successful)
+- `1` = PAM_AUTH_ERR (authentication failed)
+- `2` = PAM_ACCT_EXPIRED (account expired)
+- `3` = PAM_USER_UNKNOWN (user not found)
+- `4` = PAM_PERM_DENIED (permission denied)
+- `5` = PAM_IGNORE (ignore this module)
+- `6` = PAM_AUTHINFO_UNAVAIL (authentication info unavailable)
+- `7` = PAM_CRED_INSUFFICIENT (insufficient credentials)
+- `127` = Script not found/executable (treated as PAM_SYSTEM_ERR)
+- Other codes = Treated as PAM_AUTH_ERR
+
+### Interactive Flow Example
+```bash
+echo "PROMPT:Enter password:"
+read password
+if check_password "$password"; then
+    echo "LOG:Authentication successful"
+    exit 0
+else
+    echo "LOG:Authentication failed"
+    exit 1
+fi
+```
 
 ## PAM Functions Supported
 
@@ -133,6 +149,7 @@ The following environment variables are set when executing scripts:
 ```bash
 #!/bin/bash
 
+# Read initialization
 while IFS='=' read -r key value; do
     case "$key" in
         "FUNCTION") PAM_FUNCTION="$value" ;;
@@ -150,13 +167,25 @@ case "$PAM_FUNCTION" in
         fi
         
         if authenticate_user "$PAM_USER" "$PAM_PASSWORD"; then
-            echo "SUCCESS"
+            echo "LOG:Authentication successful for $PAM_USER"
+            exit 0  # PAM_SUCCESS
         else
-            echo "FAILURE"
+            echo "LOG:Authentication failed for $PAM_USER"
+            exit 1  # PAM_AUTH_ERR
+        fi
+        ;;
+    "cred_establish"|"cred_delete"|"cred_reinit"|"cred_refresh")
+        exit 0  # PAM_SUCCESS
+        ;;
+    "account")
+        if user_account_valid "$PAM_USER"; then
+            exit 0  # PAM_SUCCESS
+        else
+            exit 3  # PAM_USER_UNKNOWN
         fi
         ;;
     *)
-        echo "SUCCESS"  # Default allow for other functions
+        exit 0  # Default success
         ;;
 esac
 ```
@@ -187,10 +216,13 @@ case "$PAM_FUNCTION" in
         
         if [ -n "$HASH" ] && check_password "$PAM_PASSWORD" "$HASH"; then
             echo "LOG:Authentication successful for $PAM_USER"
-            echo "SUCCESS"
+            exit 0  # PAM_SUCCESS
+        elif [ -z "$HASH" ]; then
+            echo "LOG:User $PAM_USER not found in database"
+            exit 3  # PAM_USER_UNKNOWN
         else
             echo "LOG:Authentication failed for $PAM_USER"
-            echo "FAILURE"
+            exit 1  # PAM_AUTH_ERR
         fi
         ;;
         
@@ -198,14 +230,16 @@ case "$PAM_FUNCTION" in
         # Check if account exists and is enabled
         ENABLED=$(sqlite3 /etc/users.db "SELECT enabled FROM users WHERE username='$PAM_USER';")
         if [ "$ENABLED" = "1" ]; then
-            echo "SUCCESS"
+            exit 0  # PAM_SUCCESS
+        elif [ -z "$ENABLED" ]; then
+            exit 3  # PAM_USER_UNKNOWN
         else
-            echo "FAILURE"
+            exit 4  # PAM_PERM_DENIED (disabled)
         fi
         ;;
         
     *)
-        echo "SUCCESS"
+        exit 0  # PAM_SUCCESS
         ;;
 esac
 ```

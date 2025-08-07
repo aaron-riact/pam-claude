@@ -1,7 +1,15 @@
 #!/bin/bash
 
-# Example PAM shell script for authentication
-# This script demonstrates the pam_shell protocol
+# Example PAM shell script using exit codes for results
+# Exit codes:
+# 0 = PAM_SUCCESS
+# 1 = PAM_AUTH_ERR  
+# 2 = PAM_ACCT_EXPIRED
+# 3 = PAM_USER_UNKNOWN
+# 4 = PAM_PERM_DENIED
+# 5 = PAM_IGNORE
+# 6 = PAM_AUTHINFO_UNAVAIL
+# 7 = PAM_CRED_INSUFFICIENT
 
 # Read initialization data
 while IFS='=' read -r key value; do
@@ -15,7 +23,7 @@ while IFS='=' read -r key value; do
 done
 
 # Log the authentication attempt
-echo "LOG:Authentication attempt for user '$PAM_USER' on service '$PAM_SERVICE'"
+echo "LOG:Processing $PAM_FUNCTION for user '$PAM_USER' on service '$PAM_SERVICE'"
 
 # Function-specific logic
 case "$PAM_FUNCTION" in
@@ -27,32 +35,33 @@ case "$PAM_FUNCTION" in
         fi
         
         # Example authentication logic
-        # In real use, you might check against a database, LDAP, etc.
         if [ "$PAM_USER" = "testuser" ] && [ "$PAM_PASSWORD" = "testpass" ]; then
             echo "LOG:Authentication successful for user $PAM_USER"
-            echo "SUCCESS"
+            exit 0  # PAM_SUCCESS
         elif [ "$PAM_USER" = "admin" ]; then
             # Demonstrate prompting for additional information
             echo "PROMPT:Enter admin token:"
             read TOKEN
             if [ "$TOKEN" = "secret123" ]; then
                 echo "LOG:Admin authentication successful"
-                echo "SUCCESS"
+                exit 0  # PAM_SUCCESS
             else
                 echo "LOG:Admin authentication failed - invalid token"
-                echo "FAILURE"
+                exit 1  # PAM_AUTH_ERR
             fi
+        elif [ "$PAM_USER" = "unknown" ]; then
+            echo "LOG:Unknown user $PAM_USER"
+            exit 3  # PAM_USER_UNKNOWN
         else
             echo "LOG:Authentication failed for user $PAM_USER"
-            echo "FAILURE"
+            exit 1  # PAM_AUTH_ERR
         fi
         ;;
         
     "cred_establish"|"cred_delete"|"cred_reinit"|"cred_refresh")
         # Credential management - typically just return success
-        # unless you need to do specific credential setup/teardown
         echo "LOG:Credential operation $PAM_FUNCTION for user $PAM_USER"
-        echo "SUCCESS"
+        exit 0  # PAM_SUCCESS
         ;;
         
     "account")
@@ -60,15 +69,19 @@ case "$PAM_FUNCTION" in
         case "$PAM_USER" in
             "testuser"|"admin")
                 echo "LOG:Account validation successful for $PAM_USER"
-                echo "SUCCESS"
+                exit 0  # PAM_SUCCESS
                 ;;
             "disabled")
                 echo "LOG:Account $PAM_USER is disabled"
-                echo "FAILURE"
+                exit 4  # PAM_PERM_DENIED
+                ;;
+            "expired")
+                echo "LOG:Account $PAM_USER has expired"
+                exit 2  # PAM_ACCT_EXPIRED
                 ;;
             *)
                 echo "LOG:Unknown user $PAM_USER"
-                echo "FAILURE"
+                exit 3  # PAM_USER_UNKNOWN
                 ;;
         esac
         ;;
@@ -81,7 +94,7 @@ case "$PAM_FUNCTION" in
         # Could create session files, update last login, etc.
         # echo "$(date): Session opened for $PAM_USER" >> /tmp/pam_shell_sessions.log
         
-        echo "SUCCESS"
+        exit 0  # PAM_SUCCESS
         ;;
         
     "session_close")
@@ -91,7 +104,7 @@ case "$PAM_FUNCTION" in
         # Could cleanup session files, update logout time, etc.
         # echo "$(date): Session closed for $PAM_USER" >> /tmp/pam_shell_sessions.log
         
-        echo "SUCCESS"
+        exit 0  # PAM_SUCCESS
         ;;
         
     "password"|"password_prelim"|"password_update")
@@ -103,10 +116,10 @@ case "$PAM_FUNCTION" in
             
             # Validate current password (simplified)
             if [ "$PAM_USER" = "testuser" ] && [ "$CURRENT_PASSWORD" = "testpass" ]; then
-                echo "SUCCESS"
+                exit 0  # PAM_SUCCESS
             else
                 echo "LOG:Current password verification failed"
-                echo "FAILURE"
+                exit 1  # PAM_AUTH_ERR
             fi
         else
             # Actual password update
@@ -119,16 +132,17 @@ case "$PAM_FUNCTION" in
             if [ "$NEW_PASSWORD" = "$CONFIRM_PASSWORD" ] && [ -n "$NEW_PASSWORD" ]; then
                 echo "LOG:Password changed successfully for $PAM_USER"
                 echo "MESSAGE:Password changed successfully"
-                echo "SUCCESS"
+                exit 0  # PAM_SUCCESS
             else
                 echo "LOG:Password change failed - passwords don't match"
                 echo "MESSAGE:Passwords don't match or empty"
-                echo "FAILURE"
+                exit 1  # PAM_AUTH_ERR
             fi
         fi
         ;;
         
     *)
         echo "ERROR:Unknown PAM function: $PAM_FUNCTION"
+        exit 1  # PAM_AUTH_ERR
         ;;
 esac
