@@ -187,14 +187,14 @@ static int execute_script(pam_handle_t *pamh, const char *script_path,
             /* Get user input */
             conv_ret = conv->conv(1, &msgp, &resp, conv->appdata_ptr);
             if (conv_ret == PAM_SUCCESS && resp && resp[0].resp) {
-                fprintf(script_stdin, "RESPONSE:%s\n", resp[0].resp);
+                fprintf(script_stdin, "%s\n", resp[0].resp);
                 
                 /* Clear and free response */
                 memset(resp[0].resp, 0, strlen(resp[0].resp));
                 free(resp[0].resp);
                 free(resp);
             } else {
-                fprintf(script_stdin, "RESPONSE:\n");
+                fprintf(script_stdin, "\n");
             }
             fflush(script_stdin);
             
