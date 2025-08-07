@@ -15,7 +15,7 @@ A PAM module that allows authentication and account management through shell scr
 
 The module communicates with shell scripts using a simple text-based protocol:
 
-### Initialization (PAM to Script)
+### Initialization (PAM to Script via stdin)
 ```
 FUNCTION=<pam_function>
 USER=<username>
@@ -24,8 +24,8 @@ PASSWORD=<password>  # Only for auth function if available
 END_INIT
 ```
 
-### Script Commands (Script to PAM)
-- `PROMPT:<message>` - Prompt user for input (input will be sent directly to script's stdin)
+### Script Commands (Script to PAM via stdout)
+- `PROMPT:<message>` - Prompt user for input (user input will be sent directly to script's stdin)
 - `MESSAGE:<message>` - Display informational message to user
 - `LOG:<message>` - Log message via syslog
 - `SUCCESS` - Return PAM_SUCCESS
@@ -33,8 +33,13 @@ END_INIT
 - `IGNORE` - Return PAM_IGNORE
 - `ERROR:<message>` - Log error and return PAM_SYSTEM_ERR
 
-### Script Input
-When a script sends a `PROMPT:` command, the user's input is sent directly to the script's stdin (no prefix).
+### Interactive Flow
+1. Script outputs `PROMPT:Enter password:`
+2. PAM prompts user and sends response directly to script's stdin
+3. Script reads the response with normal `read` command
+4. Script continues processing and outputs result (`SUCCESS`, `FAILURE`, etc.)
+
+**Important**: After sending `PROMPT:`, the script should immediately do a `read` to get the user's input.
 
 ## PAM Functions Supported
 
