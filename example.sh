@@ -94,19 +94,28 @@ case "$PAM_FUNCTION" in
         echo "SUCCESS"
         ;;
         
-    "password")
+    "password"|"password_prelim"|"password_update")
         # Password changing
-        echo "PROMPT:Current password:"
-        read CURRENT_PASSWORD
-        
-        echo "PROMPT:New password:"
-        read NEW_PASSWORD
-        
-        echo "PROMPT:Confirm new password:"
-        read CONFIRM_PASSWORD
-        
-        # Validate current password (simplified)
-        if [ "$PAM_USER" = "testuser" ] && [ "$CURRENT_PASSWORD" = "testpass" ]; then
+        if [ "$PAM_FUNCTION" = "password_prelim" ]; then
+            # Preliminary check - verify current password
+            echo "PROMPT:Current password:"
+            read CURRENT_PASSWORD
+            
+            # Validate current password (simplified)
+            if [ "$PAM_USER" = "testuser" ] && [ "$CURRENT_PASSWORD" = "testpass" ]; then
+                echo "SUCCESS"
+            else
+                echo "LOG:Current password verification failed"
+                echo "FAILURE"
+            fi
+        else
+            # Actual password update
+            echo "PROMPT:New password:"
+            read NEW_PASSWORD
+            
+            echo "PROMPT:Confirm new password:"
+            read CONFIRM_PASSWORD
+            
             if [ "$NEW_PASSWORD" = "$CONFIRM_PASSWORD" ] && [ -n "$NEW_PASSWORD" ]; then
                 echo "LOG:Password changed successfully for $PAM_USER"
                 echo "MESSAGE:Password changed successfully"
@@ -116,10 +125,6 @@ case "$PAM_FUNCTION" in
                 echo "MESSAGE:Passwords don't match or empty"
                 echo "FAILURE"
             fi
-        else
-            echo "LOG:Password change failed - current password incorrect"
-            echo "MESSAGE:Current password is incorrect"
-            echo "FAILURE"
         fi
         ;;
         
