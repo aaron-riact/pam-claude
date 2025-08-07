@@ -329,6 +329,45 @@ PAM_EXTERN int pam_sm_close_session(pam_handle_t *pamh, int flags,
     return execute_script(pamh, config.script_path, "session_close", user, service, &config);
 }
 
+/* PAM credential setting function */
+PAM_EXTERN int pam_sm_setcred(pam_handle_t *pamh, int flags, 
+                             int argc, const char **argv) {
+    struct pam_shell_config config;
+    const char *user, *service;
+    int ret;
+    
+    /* Parse arguments */
+    ret = parse_args(pamh, argc, argv, &config);
+    if (ret != PAM_SUCCESS) {
+        return ret;
+    }
+    
+    /* Get user and service */
+    pam_get_user(pamh, &user, NULL);
+    pam_get_item(pamh, PAM_SERVICE, (const void **)&service);
+    
+    if (config.debug) {
+        pam_syslog(pamh, LOG_DEBUG, "Setting credentials for user %s, flags=%d", 
+                   user ? user : "(unknown)", flags);
+    }
+    
+    /* Determine the credential operation */
+    const char *cred_function;
+    if (flags & PAM_ESTABLISH_CRED) {
+        cred_function = "cred_establish";
+    } else if (flags & PAM_DELETE_CRED) {
+        cred_function = "cred_delete";  
+    } else if (flags & PAM_REINITIALIZE_CRED) {
+        cred_function = "cred_reinit";
+    } else if (flags & PAM_REFRESH_CRED) {
+        cred_function = "cred_refresh";
+    } else {
+        cred_function = "cred_establish"; /* Default */
+    }
+    
+    return execute_script(pamh, config.script_path, cred_function, user, service, &config);
+}
+
 /* PAM password changing function */
 PAM_EXTERN int pam_sm_chauthtok(pam_handle_t *pamh, int flags, 
                                int argc, const char **argv) {
@@ -344,5 +383,14 @@ PAM_EXTERN int pam_sm_chauthtok(pam_handle_t *pamh, int flags,
     pam_get_user(pamh, &user, NULL);
     pam_get_item(pamh, PAM_SERVICE, (const void **)&service);
     
-    return execute_script(pamh, config.script_path, "password", user, service, &config);
+    const char *pass_function;
+    if (flags & PAM_PRELIM_CHECK) {
+        pass_function = "password_prelim";
+    } else if (flags & PAM_UPDATE_AUTHTOK) {
+        pass_function = "password_update";
+    } else {
+        pass_function = "password";
+    }
+    
+    return execute_script(pamh, config.script_path, pass_function, user, service, &config);
 }
