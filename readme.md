@@ -25,7 +25,7 @@ END_INIT
 ```
 
 ### Script Commands (Script to PAM)
-- `PROMPT:<message>` - Prompt user for input (response will be sent back as `RESPONSE:<input>`)
+- `PROMPT:<message>` - Prompt user for input (input will be sent directly to script's stdin)
 - `MESSAGE:<message>` - Display informational message to user
 - `LOG:<message>` - Log message via syslog
 - `SUCCESS` - Return PAM_SUCCESS
@@ -33,8 +33,24 @@ END_INIT
 - `IGNORE` - Return PAM_IGNORE
 - `ERROR:<message>` - Log error and return PAM_SYSTEM_ERR
 
-### Script Input (PAM to Script after prompts)
-- `RESPONSE:<user_input>` - User's response to a PROMPT
+### Script Input
+When a script sends a `PROMPT:` command, the user's input is sent directly to the script's stdin (no prefix).
+
+## PAM Functions Supported
+
+The module handles all standard PAM functions:
+
+- `auth` - User authentication
+- `cred_establish` - Establish user credentials  
+- `cred_delete` - Delete user credentials
+- `cred_reinit` - Reinitialize credentials
+- `cred_refresh` - Refresh credentials
+- `account` - Account validation
+- `session_open` - Session setup
+- `session_close` - Session cleanup  
+- `password` - Password change
+- `password_prelim` - Password change preliminary check
+- `password_update` - Password change update
 
 ## Building and Installation
 
@@ -62,21 +78,33 @@ sudo make uninstall
 
 ## Configuration
 
-Add the module to your PAM configuration files (e.g., `/etc/pam.d/login`, `/etc/pam.d/sshd`):
+Add the module to your PAM configuration files. **Important**: For services like `su`, you typically need both `auth` and `account` lines.
 
-### Basic Configuration
+### For SSH (`/etc/pam.d/sshd`)
 ```
-auth    required    pam_shell.so script=/path/to/auth_script.sh
-account required    pam_shell.so script=/path/to/auth_script.sh
-session required    pam_shell.so script=/path/to/auth_script.sh
-password required   pam_shell.so script=/path/to/auth_script.sh
+auth    sufficient pam_shell.so script=/etc/pam_scripts/auth.sh
+account sufficient pam_shell.so script=/etc/pam_scripts/auth.sh
+```
+
+### For SU (`/etc/pam.d/su`)
+```
+# SU requires both auth and account management
+auth    sufficient pam_shell.so script=/etc/pam_scripts/auth.sh
+account sufficient pam_shell.so script=/etc/pam_scripts/auth.sh
+```
+
+### For Login (`/etc/pam.d/login`)
+```
+auth    required    pam_shell.so script=/etc/pam_scripts/auth.sh
+account required    pam_shell.so script=/etc/pam_scripts/auth.sh
+session optional    pam_shell.so script=/etc/pam_scripts/auth.sh
 ```
 
 ### Advanced Configuration
 ```
-auth    required    pam_shell.so script=/path/to/auth_script.sh debug try_first_pass
-account sufficient pam_shell.so script=/path/to/account_script.sh
-session optional    pam_shell.so script=/path/to/session_script.sh debug
+auth    required    pam_shell.so script=/etc/pam_scripts/auth.sh debug try_first_pass
+account sufficient pam_shell.so script=/etc/pam_scripts/auth.sh
+session optional    pam_shell.so script=/etc/pam_scripts/auth.sh debug
 ```
 
 ### Module Arguments
